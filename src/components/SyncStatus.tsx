@@ -5,6 +5,7 @@ import { useSyncStatus } from '../sync/useSyncStatus'
 
 const DOT: Record<SyncPhase, string> = {
   'local-only': 'bg-accent',
+  'signed-out': 'bg-accent',
   offline: 'bg-amber',
   syncing: 'bg-ink-muted/50 motion-safe:animate-pulse',
   synced: 'bg-accent',

@@ -26,7 +26,7 @@ export async function getTransaction(id: string): Promise<Transaction | undefine
   return row && row.deleted_at === null ? row : undefined
 }
 
-// Saves locally and returns immediately; sync pushes it to Supabase later.
+// Saves locally and returns immediately; sync pushes it to the server later.
 export async function addTransaction(input: TransactionInput): Promise<Transaction> {
   const fields = {
     amount: validAmount(input.amount),

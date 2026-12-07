@@ -2,7 +2,7 @@
 
 A personal finance tracker that answers "where did all my money go?". Log income, expenses, savings and investments in plain language, keep working offline, and sync across devices when online.
 
-Offline-first PWA built with React, Vite, Tailwind CSS, IndexedDB, Supabase, Groq and Gemini.
+Offline-first PWA built with React, Vite, Tailwind CSS, IndexedDB, Neon (Postgres), Groq and Gemini.
 
 ## How money is counted
 
@@ -21,11 +21,11 @@ npm run dev
 
 ### Setting up sync
 
-Data is always saved to IndexedDB first and synced to Supabase in the background. To create the tables, open your Supabase project's SQL Editor and run [`supabase/schema.sql`](supabase/schema.sql) (safe to re-run). Then set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`. Without them the app still works, on this device only.
+Data is always saved to IndexedDB first and synced in the background to Neon (project `life-os`, database `cico`) through the server function `/api/sync`. The browser never holds database credentials. To create the tables, run [`neon/schema.sql`](neon/schema.sql) in the Neon SQL editor (safe to re-run).
 
-The PIN is shared the same way: its salted hash is kept in the `settings` table, so one PIN unlocks every device and the installed app. The three-day unlock lasts per device.
+A device may sync only after the server checks its PIN (`/api/unlock`) and issues it a signed token. The first device to sync sets the PIN for everyone; other devices enter the same PIN. The server limits wrong PINs (5 in 15 minutes, 20 a day). Changing the PIN signs the other devices out of sync until the new PIN is entered there. The three-day unlock still lasts per device, and offline the PIN saved on the device unlocks the app.
 
-For deployments, set the same `VITE_` variables (plus `VITE_RECOVERY_EMAIL`) in the Vercel dashboard under Project Settings → Environment Variables, then redeploy. They are baked in at build time, so a build made without them never syncs, and the PIN stays per device.
+For deployments, set `DATABASE_URL`, `SYNC_SECRET`, and for "Forgot PIN?" `RECOVERY_EMAIL` and `RESEND_API_KEY` in the Vercel dashboard under Project Settings → Environment Variables (server-side, no `VITE_` prefix), then redeploy. See [`.env.example`](.env.example). Functions run in Frankfurt (`vercel.json`), next to the database.
 
 ### Running the AI functions locally
 

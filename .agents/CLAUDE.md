@@ -115,6 +115,15 @@ Decided Oct 28, 2026:
 - AI providers: Groq first, Gemini as the fallback when Groq errors, hits its limit or returns nothing, including partway through a chat. Groq models: openai/gpt-oss-20b for parsing (low reasoning effort) and openai/gpt-oss-120b for chat; overridable via GROQ_PARSE_MODEL / GROQ_CHAT_MODEL. Groq's free tier allows 8,000 tokens per minute per model (about 10 entries or 2 chat questions a minute); short limits are waited out once before falling back. The parse prompt includes the last 14 days with weekday names so relative dates resolve correctly. Code: `api/_lib/ai.ts`, `groq.ts`, `gemini.ts`.
 - Mobile audit fixes: grid tracks and cards must be able to shrink (`grid-cols-1`, `min-w-0`); a long truncated description once made the page wider than the phone. The phone drawer is min(320px, 85vw), uses the bottom bar's labels, locks page scroll and returns focus to the menu button. The balance card is "Available balance" with "Excludes money in savings and investments". Charts respond to taps (donut segments and legend rows, cash-flow months, balance-trend readout), and tapping the month opens a native month picker.
 
+Decided Dec 7, 2026:
+
+- Sync moved from Supabase to Neon. The Supabase project had stopped resolving (paused or deleted). New home: Neon project `life-os` (id `falling-pine-80247787`, aws-eu-central-1), database `cico`, schema in `neon/schema.sql` (old Supabase schema kept as `neon/supabase-schema.old.sql`).
+- The browser no longer talks to the database. `/api/sync` (Vercel function, region fra1) is the only path, using `DATABASE_URL` server-side. This closes a hole: with Supabase, RLS was off and the anon key in the bundle let anyone read or write the data and fetch the PIN hash.
+- Device auth: `/api/unlock` checks the PIN against the stored PBKDF2 hash and issues an HMAC-signed token (SYNC_SECRET, 180 days) bound to the PIN's updated_at, so a PIN change signs other devices out of sync. The first device to sync claims the PIN (it must prove the hash matches the PIN it typed). Wrong PINs and recovery codes are limited in the database (`pin_attempts`): 5 per 15 minutes, 20 per day, counted since the last success.
+- PIN recovery: a 6-digit code (15 minutes, 5 tries) emailed through Resend (RECOVERY_EMAIL, RESEND_API_KEY), replacing Supabase Auth OTP. Confirming it returns a 15-minute reset ticket; the new PIN set with it replaces the PIN everywhere.
+- Lock screen: with no PIN on the device it asks the server whether one exists, and asks for it instead of a new one. A device that is unlocked but has no token (first run after this change) is asked for the PIN once so sync can resume. New sync phase `signed-out` ("Enter your PIN to sync").
+- Sync is on by default; `VITE_SYNC=off` builds a device-only copy.
+
 ## Build priority (all done as of Oct 28, 2026)
 
 1. Project scaffold: Vite, React, Tailwind, PWA plugin.
@@ -122,7 +131,7 @@ Decided Oct 28, 2026:
 3. Add Transaction screen with a manual form first, AI parsing layered in once the base flow works.
 4. Dashboard screen reading from IndexedDB.
 5. Transactions list screen with filters.
-6. Supabase project, tables, and the sync routine, push and pull.
+6. Supabase project, tables, and the sync routine, push and pull (moved to Neon on Dec 7, 2026).
 7. PIN lock screen with a three-day session.
 8. Chat screen with AI function calling, wired to the same query functions used by the dashboard.
 9. Responsive polish pass for mobile and desktop layouts.

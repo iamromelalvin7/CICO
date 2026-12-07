@@ -21,13 +21,14 @@ export function json(body: unknown, status = 200, headers: Record<string, string
 // Wraps a POST handler: enforces JSON + size limit + rate limit, maps errors to safe responses.
 export function postHandler(
   limiter: RateLimiter,
-  handle: (body: unknown) => Promise<unknown>,
+  handle: (body: unknown, request: Request) => Promise<unknown>,
+  { maxBytes = LIMITS.maxBodyBytes }: { maxBytes?: number } = {},
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     try {
       limiter.check(clientIp(request))
-      const body = await readJson(request)
-      return json(await handle(body))
+      const body = await readJson(request, maxBytes)
+      return json(await handle(body, request))
     } catch (err) {
       if (err instanceof HttpError) {
         return json({ error: err.message } satisfies ApiError, err.status, err.headers)
@@ -39,15 +40,15 @@ export function postHandler(
   }
 }
 
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(request: Request, maxBytes: number): Promise<unknown> {
   if (!request.headers.get('content-type')?.includes('application/json')) {
     throw new HttpError(415, 'Expected a JSON body.')
   }
   const declared = Number(request.headers.get('content-length') ?? 0)
-  if (declared > LIMITS.maxBodyBytes) throw new HttpError(413, 'Request is too large.')
+  if (declared > maxBytes) throw new HttpError(413, 'Request is too large.')
 
   const raw = await request.text()
-  if (new TextEncoder().encode(raw).length > LIMITS.maxBodyBytes) {
+  if (new TextEncoder().encode(raw).length > maxBytes) {
     throw new HttpError(413, 'Request is too large.')
   }
   try {

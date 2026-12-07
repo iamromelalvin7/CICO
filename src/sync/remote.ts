@@ -1,12 +1,14 @@
-// Minimal client for Supabase's REST API (PostgREST). Plain fetch keeps the bundle small;
-// sync only needs upsert and an ordered, paged select.
+// Client for the sync server (api/sync.ts, backed by Neon). The browser never holds database
+// credentials: each request carries the device's sync token, which /api/unlock issues once
+// the PIN is entered (see sync/account.ts).
 
 import type { Category, Transaction } from '../db'
+import { db } from '../db'
 
-const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
-const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+// On unless a build turns it off (VITE_SYNC=off), e.g. a local-only copy.
+export const remoteConfigured = import.meta.env.VITE_SYNC !== 'off'
 
-export const remoteConfigured = Boolean(URL && KEY)
+const TOKEN_KEY = 'sync:token'
 
 export type TableName = 'categories' | 'transactions'
 
@@ -25,45 +27,82 @@ export class RemoteError extends Error {
   }
 }
 
+// ---- Device token ----
+
+let token: string | null | undefined
+
+export async function getToken(): Promise<string | null> {
+  if (token === undefined) {
+    const value = (await db.meta.get(TOKEN_KEY))?.value
+    token = typeof value === 'string' ? value : null
+  }
+  return token
+}
+
+export async function hasToken(): Promise<boolean> {
+  return (await getToken()) !== null
+}
+
+export async function setToken(value: string | null): Promise<void> {
+  token = value
+  if (value === null) await db.meta.delete(TOKEN_KEY)
+  else await db.meta.put({ key: TOKEN_KEY, value })
+}
+
+// Fires when the server stops accepting this device's token (PIN changed elsewhere, or expired).
+const signedOutListeners = new Set<() => void>()
+
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener)
+  return () => signedOutListeners.delete(listener)
+}
+
+// ---- Requests ----
+
 const TIMEOUT_MS = 20_000
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  if (!URL || !KEY) throw new RemoteError(0, 'Supabase is not configured.')
-  const res = await fetch(`${URL}/rest/v1/${path}`, {
-    ...init,
+export async function postJson<T>(path: string, body: object, auth: string | null = null): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
     signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: {
-      apikey: KEY,
-      Authorization: `Bearer ${KEY}`,
       'Content-Type': 'application/json',
-      ...init.headers,
+      ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
     },
+    body: JSON.stringify(body),
   })
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    throw new RemoteError(res.status, `${init.method ?? 'GET'} ${path.split('?')[0]} failed (${res.status}): ${body.slice(0, 300)}`)
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new RemoteError(res.status, data.error ?? `Request failed (${res.status}).`)
+  return data
+}
+
+async function request<T>(body: object): Promise<T> {
+  if (!remoteConfigured) throw new RemoteError(0, 'Sync is turned off in this build.')
+  const current = await getToken()
+  if (!current) throw new RemoteError(401, 'Enter your PIN to sync.')
+  try {
+    return await postJson<T>('/api/sync', body, current)
+  } catch (err) {
+    if (err instanceof RemoteError && err.status === 401) {
+      await setToken(null)
+      signedOutListeners.forEach((l) => l())
+    }
+    throw err
   }
-  return res
 }
 
 // Insert or update by id. The server keeps whichever version has the newer updated_at and
 // skips the rest; returns the ids it accepted.
 export async function upsertRows(table: TableName, rows: Array<{ id: string }>): Promise<Set<string>> {
   if (rows.length === 0) return new Set()
-  const res = await request(`${table}?on_conflict=id&select=id`, {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-    body: JSON.stringify(rows),
-  })
-  const accepted = (await res.json()) as Array<{ id: string }>
-  return new Set(accepted.map((r) => r.id))
+  const { accepted } = await request<{ accepted: string[] }>({ op: 'push', table, rows })
+  return new Set(accepted)
 }
 
 export async function fetchRowsById<T>(table: TableName, ids: string[]): Promise<RemoteRow<T>[]> {
   if (ids.length === 0) return []
-  const params = new URLSearchParams({ select: '*', id: `in.(${ids.join(',')})` })
-  const res = await request(`${table}?${params}`)
-  return (await res.json()) as RemoteRow<T>[]
+  const { rows } = await request<{ rows: RemoteRow<T>[] }>({ op: 'byIds', table, ids })
+  return rows
 }
 
 export interface Cursor {
@@ -80,46 +119,26 @@ export async function fetchChangedRows<T>(
   from: { since: string } | { after: Cursor } | null,
   limit: number,
 ): Promise<RemoteRow<T>[]> {
-  const params = new URLSearchParams({
-    select: '*',
-    order: 'server_updated_at.asc,id.asc',
-    limit: String(limit),
-  })
-  // Timestamps contain "." and ":", which PostgREST needs quoted inside filters.
-  if (from && 'since' in from) {
-    params.set('server_updated_at', `gte.${from.since}`)
-  } else if (from) {
-    const { ts, id } = from.after
-    params.set('or', `(server_updated_at.gt."${ts}",and(server_updated_at.eq."${ts}",id.gt.${id}))`)
-  }
-  const res = await request(`${table}?${params}`)
-  return (await res.json()) as RemoteRow<T>[]
+  const { rows } = await request<{ rows: RemoteRow<T>[] }>({ op: 'changed', table, limit, ...(from ?? {}) })
+  return rows
 }
 
-// ---- Shared settings (one row per key, e.g. the PIN hash) ----
+// ---- The shared PIN ----
 
 export interface RemoteSetting<T> {
   value: T
   updated_at: string
 }
 
-export async function fetchSetting<T>(key: string): Promise<RemoteSetting<T> | null> {
-  const params = new URLSearchParams({ select: 'value,updated_at', key: `eq.${key}` })
-  const res = await request(`settings?${params}`)
-  const rows = (await res.json()) as RemoteSetting<T>[]
-  return rows[0] ?? null
+export async function fetchPin<T>(): Promise<RemoteSetting<T> | null> {
+  const { pin } = await request<{ pin: RemoteSetting<T> | null }>({ op: 'getPin' })
+  return pin
 }
 
-// `replace` overwrites a stored value with an older updated_at (last write wins, enforced by
-// the server); otherwise the write is skipped if the key already exists.
-export async function putSetting(
-  key: string,
-  setting: RemoteSetting<unknown>,
-  { replace }: { replace: boolean },
-): Promise<void> {
-  await request('settings?on_conflict=key', {
-    method: 'POST',
-    headers: { Prefer: `resolution=${replace ? 'merge-duplicates' : 'ignore-duplicates'},return=minimal` },
-    body: JSON.stringify([{ key, ...setting }]),
-  })
+// `replace` overwrites a stored PIN with an older updated_at (last write wins, enforced by the
+// server); otherwise the write is skipped if a PIN already exists. When this device's PIN is
+// the stored one afterwards, the server issues a token for it.
+export async function putPin(setting: RemoteSetting<unknown>, { replace }: { replace: boolean }): Promise<void> {
+  const result = await request<{ token?: string }>({ op: 'putPin', setting, replace })
+  if (result.token) await setToken(result.token)
 }

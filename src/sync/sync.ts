@@ -1,8 +1,9 @@
-// Background sync between IndexedDB (always written first) and Supabase.
+// Background sync between IndexedDB (always written first) and the sync server (api/sync.ts,
+// backed by Neon). The device needs a sync token from entering its PIN (sync/account.ts).
 //
 // One run: push unsynced categories, then transactions (categories first so foreign keys
 // resolve), then pull everything changed on the server since the last pull. Conflicts are
-// last-write-wins on updated_at, enforced by the server (supabase/schema.sql) and mirrored
+// last-write-wins on updated_at, enforced by the server (neon/schema.sql) and mirrored
 // here when merging pulled rows. A row is marked synced only after the server confirms it.
 // The PIN hash rides along on each run (see lock/pin.ts).
 
@@ -12,6 +13,7 @@ import { syncPin } from '../lock/pin'
 import {
   fetchChangedRows,
   fetchRowsById,
+  hasToken,
   remoteConfigured,
   upsertRows,
   type Cursor,
@@ -29,8 +31,13 @@ const PULL_OVERLAP_MS = 10_000
 const PUSH_DELAY_MS = 1_500
 const POLL_MS = 60_000
 const LAST_SYNCED_KEY = 'sync:lastSyncedAt'
+// Which sync server this device's "synced" flags and cursors refer to. Rows synced to the old
+// Supabase project are not on the Neon server, so a device meeting a new server sends
+// everything once. Re-sending is safe: the server skips versions it already has.
+const SERVER_KEY = 'sync:server'
+const SERVER_ID = 'neon-1'
 
-export type SyncPhase = 'local-only' | 'offline' | 'syncing' | 'synced' | 'error'
+export type SyncPhase = 'local-only' | 'signed-out' | 'offline' | 'syncing' | 'synced' | 'error'
 
 export interface SyncState {
   phase: SyncPhase
@@ -44,6 +51,8 @@ export interface SyncState {
 let online = typeof navigator === 'undefined' ? true : navigator.onLine
 let running = false
 let failed = false
+// No sync token yet: the PIN hasn't been entered online on this device.
+let signedOut = false
 let pending = 0
 let lastSyncedAt: string | null = null
 let state: SyncState = derive()
@@ -54,6 +63,8 @@ function derive(): SyncState {
     ? 'local-only'
     : !online
       ? 'offline'
+      : signedOut
+        ? 'signed-out'
       : running
         ? 'syncing'
         : failed
@@ -164,9 +175,15 @@ export function startSync() {
 // ---- One sync run ----
 
 async function runOnce(): Promise<boolean> {
+  signedOut = !(await hasToken())
+  if (signedOut) {
+    publish()
+    return false
+  }
   running = true
   publish()
   try {
+    await adoptServer()
     await push('categories')
     await push('transactions')
     await pull('categories')
@@ -180,11 +197,22 @@ async function runOnce(): Promise<boolean> {
     // Local data is untouched; the next trigger (timer, reconnect, new edit) retries.
     console.error('Sync failed', err)
     failed = true
+    signedOut = !(await hasToken())
     return false
   } finally {
     running = false
     publish()
   }
+}
+
+async function adoptServer() {
+  if ((await db.meta.get(SERVER_KEY))?.value === SERVER_ID) return
+  await db.transaction('rw', db.categories, db.transactions, db.meta, async () => {
+    await db.categories.toCollection().modify({ synced: false })
+    await db.transactions.toCollection().modify({ synced: false })
+    await db.meta.bulkDelete(['sync:cursor:categories', 'sync:cursor:transactions', LAST_SYNCED_KEY])
+    await db.meta.put({ key: SERVER_KEY, value: SERVER_ID })
+  })
 }
 
 type SyncedRow = Category | Transaction

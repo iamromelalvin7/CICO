@@ -25,7 +25,7 @@ export function SettingsPage() {
       <Section icon={UserRound} title="Profile" description="Used to greet you on the overview. Stored on this device only.">
         <ProfileForm />
       </Section>
-      <Section icon={Cloud} title="Sync" description="Everything is saved on this device first, then copied to your Supabase project when you're online.">
+      <Section icon={Cloud} title="Sync" description="Everything is saved on this device first, then copied to your sync server when you're online.">
         <SyncSettings />
       </Section>
       <Section icon={Tags} title="Categories" description="Rename, recolour, add or remove categories. Changes sync to your other devices.">

@@ -1,25 +1,29 @@
 import { Check, CircleAlert, Delete, LoaderCircle, WifiOff } from 'lucide-react'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
-import { onLock } from './lock-events'
-import { clearPin, hasPin, PIN_PATTERN, sessionValid, setPin, startSession, syncPin, verifyPin } from './pin'
 import {
-  CODE_PATTERN,
-  maskedRecoveryEmail,
+  finishReset,
   RecoveryError,
-  recoveryConfigured,
   sendRecoveryCode,
+  serverStatus,
+  unlockOnServer,
   verifyRecoveryCode,
-} from './recovery'
+} from '../sync/account'
+import { hasToken, onSignedOut, remoteConfigured } from '../sync/remote'
+import { syncNow } from '../sync/sync'
+import { lockNow, onLock } from './lock-events'
+import { clearPin, hasPin, PIN_PATTERN, sessionValid, setPin, startSession, verifyPin } from './pin'
 
 type Screen = 'loading' | 'setup' | 'locked' | 'forgot' | 'unlocked'
+
+const CODE_PATTERN = /^d{6}$/
 
 const MAX_TRIES = 5
 const WAIT_SECONDS = 30
 const RESEND_SECONDS = 60
 const SESSION_CHECK_MS = 60_000
-// How long the lock screen waits for the server's PIN before going on without it.
-const PIN_SYNC_WAIT_MS = 5_000
+// How long the lock screen waits for the server before going on without it.
+const SERVER_WAIT_MS = 5_000
 
 // Shows the app only after the PIN is entered (or first set). A session lasts three days.
 export function LockGate({ children }: { children: ReactNode }) {
@@ -37,6 +41,8 @@ export function LockGate({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => onLock(() => setScreen('locked')), [])
+  // The server stopped accepting this device (the PIN changed elsewhere): ask for the PIN.
+  useEffect(() => onSignedOut(() => void lockNow()), [])
 
   // Lock again once the session runs out, even if the app stays open.
   useEffect(() => {
@@ -92,17 +98,21 @@ export function LockGate({ children }: { children: ReactNode }) {
 }
 
 async function initialScreen(): Promise<Screen> {
-  // A PIN set on another device (or in the browser, for the installed app) is used here too.
-  if (!(await hasPin())) await refreshPin()
-  if (!(await hasPin())) return 'setup'
-  return (await sessionValid()) ? 'unlocked' : 'locked'
+  if (!(await hasPin())) {
+    // A PIN set on another device (or in the browser, for the installed app) works here too:
+    // ask for it instead of a new one. The server checks it.
+    const status = await withTimeout(serverStatus(), SERVER_WAIT_MS)
+    return status?.hasPin ? 'locked' : 'setup'
+  }
+  if (!(await sessionValid())) return 'locked'
+  // Unlocked on this device but not yet on the server (first run after the move to the new
+  // sync server, or the PIN changed elsewhere): ask for the PIN once so sync can resume.
+  if (remoteConfigured && navigator.onLine && !(await hasToken())) return 'locked'
+  return 'unlocked'
 }
 
-// Picks up a PIN set or changed on another device. Doesn't hold the screen up for long when
-// offline or slow; the sync carries on in the background.
-async function refreshPin(): Promise<void> {
-  const sync = syncPin().catch((err) => console.error('PIN sync failed', err))
-  await Promise.race([sync, new Promise((resolve) => window.setTimeout(resolve, PIN_SYNC_WAIT_MS))])
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([promise, new Promise<null>((resolve) => window.setTimeout(() => resolve(null), ms))])
 }
 
 function SetupPin({
@@ -141,6 +151,10 @@ function SetupPin({
     try {
       await setPin(value, mode)
       await startSession()
+      // Put this PIN on the server: after a reset it replaces the old one everywhere; a first
+      // PIN becomes everyone's if no other device set one. Sync starts once it is there.
+      const connect = mode === 'replace' ? finishReset() : unlockOnServer(value)
+      void connect.then(() => syncNow()).catch((err) => console.error('PIN not saved on the server', err))
       onDone()
     } catch (err) {
       console.error(err)
@@ -201,10 +215,22 @@ function Unlock({ onUnlocked, onForgot }: { onUnlocked: () => void; onForgot: ()
     }
     setBusy(true)
     try {
-      await refreshPin()
-      if (await verifyPin(value)) {
+      // The server is the judge when it can be reached: it holds the current PIN and counts
+      // wrong tries across devices. Offline, the PIN on this device unlocks it.
+      const result = await unlockOnServer(value)
+      if (result.kind === 'ok' || (result.kind === 'unreachable' && (await verifyPin(value)))) {
         await startSession()
+        if (result.kind === 'ok') void syncNow()
         onUnlocked()
+        return
+      }
+      if (result.kind === 'wait') {
+        setValue('')
+        setError(result.message)
+        return
+      }
+      if (result.kind === 'unreachable' && !(await hasPin())) {
+        setError("Connect to the internet to unlock CICO on this device for the first time.")
         return
       }
       const count = failures + 1
@@ -252,6 +278,18 @@ function ForgotPin({ onBack, onReset }: { onBack: () => void; onReset: () => voi
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const resend = useCountdown()
+  // undefined while loading; null when reset by email isn't set up or the server is unreachable.
+  const [email, setEmail] = useState<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    let cancelled = false
+    void serverStatus().then((status) => {
+      if (!cancelled) setEmail(status?.recoveryEmail ?? null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [online])
 
   async function send() {
     setError(null)
@@ -273,7 +311,7 @@ function ForgotPin({ onBack, onReset }: { onBack: () => void; onReset: () => voi
     setError(null)
     const trimmed = code.trim()
     if (!CODE_PATTERN.test(trimmed)) {
-      setError('Enter the code from the email. It is only digits.')
+      setError('Enter the 6-digit code from the email.')
       return
     }
     setBusy(true)
@@ -287,19 +325,22 @@ function ForgotPin({ onBack, onReset }: { onBack: () => void; onReset: () => voi
     }
   }
 
-  if (!recoveryConfigured) {
+  if (email === undefined) {
+    return <LoaderCircle aria-label="Loading" className="mx-auto size-6 animate-spin text-mint" />
+  }
+
+  if (email === null) {
     return (
       <div className="flex flex-col gap-4">
         <p className="text-sm leading-relaxed text-white/80">
-          PIN reset by email isn't set up for this app yet. Add the recovery email to the app's
-          settings (VITE_RECOVERY_EMAIL), then try again.
+          {online
+            ? "PIN reset by email isn't set up on the server yet. Add RECOVERY_EMAIL and RESEND_API_KEY to the app's server settings, then try again."
+            : "You're offline. Resetting the PIN needs an internet connection."}
         </p>
         <TextButton onClick={onBack}>Back to PIN</TextButton>
       </div>
     )
   }
-
-  const email = maskedRecoveryEmail()
 
   return (
     <div className="flex flex-col gap-4">
@@ -332,7 +373,7 @@ function ForgotPin({ onBack, onReset }: { onBack: () => void; onReset: () => voi
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
-              maxLength={10}
+              maxLength={6}
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
               aria-invalid={error ? true : undefined}
