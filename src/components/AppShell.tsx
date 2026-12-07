@@ -25,8 +25,10 @@ const MAIN_NAV: NavItem[] = [
   { route: 'overview', label: 'Overview', mobileLabel: 'Home', icon: House },
   { route: 'add', label: 'Add transaction', mobileLabel: 'Add', icon: Plus },
   { route: 'transactions', label: 'Transactions', mobileLabel: 'Activity', icon: ReceiptText },
-  { route: 'ask', label: 'Ask CICO', mobileLabel: 'Ask', icon: MessagesSquare },
+  { route: 'ask', label: 'Ask CICO', mobileLabel: 'Ask AI', icon: MessagesSquare },
 ]
+// The phone's bottom bar: Ask AI in the middle. Add is not a tab there; it floats above the bar.
+const BOTTOM_NAV: Route[] = ['overview', 'ask', 'transactions']
 const SETTINGS: NavItem = { route: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings }
 
 const COLLAPSED_KEY = 'cico:sidebar-collapsed'
@@ -57,12 +59,13 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
   return (
     <div className="min-h-dvh lg:flex">
       <SidebarNav route={route} collapsed={collapsed} onToggle={toggleCollapsed} />
-      <div className="min-w-0 flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+      <div className="min-w-0 flex-1 pb-[calc(8.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         <MobileTopBar onMenu={() => setDrawerOpen(true)} />
         <DesktopTopBar />
         <main>{children}</main>
       </div>
       <MobileBottomNav route={route} />
+      <MobileAddButton route={route} />
       <MobileDrawer route={route} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </div>
   )
@@ -268,15 +271,15 @@ function MobileDrawer({ route, open, onClose }: { route: Route; open: boolean; o
 }
 
 function MobileBottomNav({ route }: { route: Route }) {
+  const items = BOTTOM_NAV.map((r) => MAIN_NAV.find((n) => n.route === r)!)
   return (
     <nav
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
       <ul className="mx-auto flex max-w-md items-stretch justify-around">
-        {MAIN_NAV.map(({ route: r, mobileLabel, icon: Icon }) => {
+        {items.map(({ route: r, mobileLabel, icon: Icon }) => {
           const active = r === route
-          const isAdd = r === 'add'
           return (
             <li key={r} className="flex-1">
               <a
@@ -286,14 +289,9 @@ function MobileBottomNav({ route }: { route: Route }) {
                   active ? 'text-primary' : 'text-ink-muted'
                 }`}
               >
-                {/* Every icon sits in the same 40px box so the labels line up. */}
                 <span className="flex h-10 items-center justify-center">
                   <span
-                    className={
-                      isAdd
-                        ? `flex size-10 items-center justify-center rounded-full ${active ? 'bg-primary-hover' : 'bg-primary'} text-white shadow-card`
-                        : `flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-150 ${active ? 'bg-primary-soft' : ''}`
-                    }
+                    className={`flex h-8 w-14 items-center justify-center rounded-full transition-colors duration-150 ${active ? 'bg-primary-soft' : ''}`}
                   >
                     <Icon aria-hidden className="size-5" />
                   </span>
@@ -305,5 +303,21 @@ function MobileBottomNav({ route }: { route: Route }) {
         })}
       </ul>
     </nav>
+  )
+}
+
+// Add floats above the bottom bar, at the thumb's side. Hidden on Add itself, and on Ask,
+// whose message box sits where the button would be.
+function MobileAddButton({ route }: { route: Route }) {
+  if (route === 'add' || route === 'ask') return null
+  return (
+    <a
+      href={routeHref('add')}
+      aria-label="Add transaction"
+      title="Add transaction"
+      className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex size-14 items-center justify-center rounded-full bg-primary text-white shadow-lg transition-[transform,background-color] duration-150 ease-out hover:bg-primary-hover active:scale-95 motion-reduce:transition-none lg:hidden"
+    >
+      <Plus aria-hidden className="size-6" strokeWidth={2.25} />
+    </a>
   )
 }
