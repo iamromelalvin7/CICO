@@ -306,7 +306,7 @@ function MobileBottomNav({ route }: { route: Route }) {
   )
 }
 
-// Add floats above the bottom bar, at the thumb's side. Hidden on Add itself, and on Ask,
+// Add floats in the centre above the bottom bar, over Ask AI. Hidden on Add itself, and on Ask,
 // whose message box sits where the button would be.
 function MobileAddButton({ route }: { route: Route }) {
   if (route === 'add' || route === 'ask') return null
@@ -315,7 +315,7 @@ function MobileAddButton({ route }: { route: Route }) {
       href={routeHref('add')}
       aria-label="Add transaction"
       title="Add transaction"
-      className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex size-14 items-center justify-center rounded-full bg-primary text-white shadow-lg transition-[transform,background-color] duration-150 ease-out hover:bg-primary-hover active:scale-95 motion-reduce:transition-none lg:hidden"
+      className="fixed left-1/2 -ml-7 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex size-14 items-center justify-center rounded-full bg-primary text-white shadow-lg transition-[transform,background-color] duration-150 ease-out hover:bg-primary-hover active:scale-95 motion-reduce:transition-none lg:hidden"
     >
       <Plus aria-hidden className="size-6" strokeWidth={2.25} />
     </a>
