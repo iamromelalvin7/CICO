@@ -441,7 +441,8 @@ function MobileDrawer({
           </button>
         </div>
         <nav aria-label="Menu" className="mt-6">
-          <NavList items={[...MAIN_NAV, SETTINGS]} route={route} mobileLabels onNavigate={onClose} />
+          {/* Only what the bottom bar doesn't have (Add stays: its button hides on Ask). */}
+          <NavList items={[...MAIN_NAV.filter((n) => !BOTTOM_NAV.includes(n.route)), SETTINGS]} route={route} onNavigate={onClose} />
         </nav>
         <SyncStatus className="mt-auto px-3 pt-6" />
       </div>
