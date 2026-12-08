@@ -11,6 +11,7 @@ import {
   listLargestTransactions,
   type Direction,
 } from '../../db'
+import { getToken, postJson } from '../../sync/remote'
 
 // A period the answer drew on; `null` dates mean all time.
 export interface SourceRange {
@@ -75,10 +76,31 @@ async function dispatch(call: ChatFunctionCall, sources: SourceRange[]): Promise
     case 'get_balance':
       sources.push({ start: null, end: null })
       return getBalance()
+    case 'get_apex_tasks':
+      return apex({ op: 'today' })
+    case 'add_apex_task': {
+      const title = typeof a.title === 'string' ? a.title.trim() : ''
+      if (!title) throw new ArgumentError('title is required.')
+      const args: Record<string, unknown> = { title: title.slice(0, 120) }
+      if (typeof a.due === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(a.due)) args.due = a.due
+      if (Number.isInteger(a.minutes) && Number(a.minutes) > 0) args.minutes = a.minutes
+      return apex({ op: 'act', name: 'add_task', args })
+    }
   }
 }
 
 class ArgumentError extends Error {}
+
+// Apex lives on another server; api/apex.ts forwards with the shared link secret.
+async function apex(body: object): Promise<unknown> {
+  const token = await getToken()
+  if (!token) return { error: 'Enter your PIN first: Apex needs this device to be signed in.' }
+  try {
+    return await postJson('/api/apex', body, token)
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Could not reach Apex.' }
+  }
+}
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 

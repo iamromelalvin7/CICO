@@ -55,6 +55,9 @@ export const CHAT_FUNCTIONS = [
   'compare_periods',
   'list_largest_transactions',
   'get_balance',
+  // Apex (the owner's life OS), through api/apex.ts.
+  'get_apex_tasks',
+  'add_apex_task',
 ] as const
 
 export type ChatFunctionName = (typeof CHAT_FUNCTIONS)[number]

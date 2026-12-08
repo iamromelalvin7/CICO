@@ -90,6 +90,26 @@ const FUNCTION_DECLARATIONS: ToolDeclaration[] = [
       'All-time spendable balance, all-time income and expenses (excluding transfers), net amounts held in savings and investments, and transaction count.',
     parameters: { type: 'object', properties: {} },
   },
+  {
+    name: 'get_apex_tasks',
+    description:
+      "The user's open tasks, today's plan and goals from Apex, their life OS. Use it to check a task exists or to see what is planned.",
+    parameters: { type: 'object', properties: {} },
+  },
+  {
+    name: 'add_apex_task',
+    description:
+      'Add a task to Apex, e.g. "remind me to pay rent on Friday" or "buy a charger tomorrow at 5pm". Only when the user asks for it.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short task title.' },
+        due: { type: 'string', description: 'Local due date-time "YYYY-MM-DDTHH:mm", if they gave one.' },
+        minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Planned length, if said.' },
+      },
+      required: ['title'],
+    },
+  },
 ]
 
 function systemInstruction(clock: ClientClock, categories: string[]): string {
@@ -109,7 +129,8 @@ Rules:
 - Quote figures as the results give them. Never split or derive a figure the results don't contain: net_moved_* values are already net, so say "net GH₵ 300.00 moved into savings", not separate amounts in and out.
 - list_largest_transactions includes Savings and Investments transfers. For questions about spending or expenses, ask for 10 and leave those rows out.
 - You describe the user's data; you do not give financial advice. Do not judge or shame spending.
-- If a question is not about the user's transactions, say you can only answer questions about their recorded money.
+- Apex is the user's life OS. When they ask you to add a task or reminder ("remind me to pay rent Friday"), call add_apex_task, then say in one sentence what you added. For questions about their tasks or plan, call get_apex_tasks. Never claim a task was added unless add_apex_task returned ok.
+- If a question is about neither their money nor their Apex tasks, say you can only help with those.
 - Plain text only: no Markdown (no asterisks, bold, headings or tables) and no emoji. For a breakdown, put each item on its own line starting with "- ".`
 }
 
