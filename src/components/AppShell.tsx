@@ -66,7 +66,12 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
       </div>
       <MobileBottomNav route={route} />
       <MobileAddButton route={route} />
-      <MobileDrawer route={route} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <MobileDrawer
+        route={route}
+        open={drawerOpen}
+        onOpen={() => setDrawerOpen(true)}
+        onClose={() => setDrawerOpen(false)}
+      />
     </div>
   )
 }
@@ -214,29 +219,182 @@ function MobileTopBar({ onMenu }: { onMenu: () => void }) {
   )
 }
 
-// A modal dialog: it covers the bottom bar and the page, traps focus, closes on Escape or a
-// tap outside, and returns focus to the menu button when it closes.
-function MobileDrawer({ route, open, onClose }: { route: Route; open: boolean; onClose: () => void }) {
+// The phone menu. Like the Claude app: swipe right from anywhere to pull it out, swipe left to
+// put it away, or tap the menu button. While a finger is down the panel IS the finger (direct
+// transform writes, no transition); on release it finishes with the iOS sheet curve, opening on
+// distance past half or on a flick. It stays a modal <dialog>: focus is trapped, Escape and a
+// tap outside close it, and focus returns to the menu button.
+const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
+const FLICK = 0.3 // px per ms
+
+function scrollsSideways(el: Element | null): boolean {
+  for (let node = el; node && node !== document.body; node = node.parentElement) {
+    const { overflowX } = getComputedStyle(node)
+    if ((overflowX === 'auto' || overflowX === 'scroll') && node.scrollWidth > node.clientWidth) return true
+  }
+  return false
+}
+
+function MobileDrawer({
+  route,
+  open,
+  onOpen,
+  onClose,
+}: {
+  route: Route
+  open: boolean
+  onOpen: () => void
+  onClose: () => void
+}) {
   const ref = useRef<HTMLDialogElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const scrimRef = useRef<HTMLDivElement>(null)
+  const openRef = useRef(open)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const dragged = useRef(false)
+  openRef.current = open
+
+  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const duration = () => (reduced() ? 0 : 500)
+  const width = () => panelRef.current?.offsetWidth ?? 320
+
+  // x: 0 is fully open, -width is closed. The scrim is always exactly as dark as the panel is out.
+  function place(x: number, animate: boolean) {
+    const panel = panelRef.current
+    const scrim = scrimRef.current
+    if (!panel || !scrim) return
+    const t = animate && duration() ? `${duration()}ms ${SHEET_EASE}` : ''
+    panel.style.transition = t ? `transform ${t}` : 'none'
+    scrim.style.transition = t ? `opacity ${t}` : 'none'
+    panel.style.transform = `translate3d(${x}px, 0, 0)`
+    scrim.style.opacity = String(Math.max(0, Math.min(1, 1 + x / width())))
+  }
+
+  // Where the panel is right now, even mid-animation, so a finger can catch it.
+  function currentX(): number {
+    const panel = panelRef.current
+    if (!panel) return -width()
+    const transform = getComputedStyle(panel).transform
+    return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0
+  }
+
+  function slideShut() {
+    window.clearTimeout(closeTimer.current)
+    place(-width(), true)
+    closeTimer.current = window.setTimeout(() => ref.current?.close(), duration())
+  }
 
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
-    if (open && !dialog.open) {
-      dialog.showModal()
-      // Focus the drawer itself rather than its first button, so no focus ring flashes on
-      // the close button when the menu is opened by touch.
-      dialog.focus()
-    } else if (!open && dialog.open) dialog.close()
-    if (!open) return
-    // The page behind stays put while the drawer is open.
-    const root = document.documentElement
-    const previous = root.style.overflow
-    root.style.overflow = 'hidden'
-    return () => {
-      root.style.overflow = previous
+    if (open) {
+      window.clearTimeout(closeTimer.current)
+      if (!dialog.open) {
+        dialog.showModal() // shown first: a closed dialog has no width to measure
+        place(-width(), false)
+        // Focus the drawer itself rather than its first button, so no focus ring flashes on
+        // the close button when the menu is opened by touch.
+        dialog.focus()
+        panelRef.current?.getBoundingClientRect() // commit the start position before sliding
+      }
+      place(0, true)
+      // The page behind stays put while the drawer is open.
+      const root = document.documentElement
+      const previous = root.style.overflow
+      root.style.overflow = 'hidden'
+      return () => {
+        root.style.overflow = previous
+      }
     }
+    if (dialog.open) slideShut()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // The swipe, on the whole page (to open) and on the menu (to close).
+  useEffect(() => {
+    const wide = window.matchMedia('(min-width: 1024px)')
+    let start: { x: number; y: number; from: number; opening: boolean; locked: boolean | null } | null = null
+    let samples: { x: number; t: number }[] = []
+
+    function stop() {
+      document.removeEventListener('touchmove', move)
+      document.removeEventListener('touchend', end)
+      document.removeEventListener('touchcancel', end)
+    }
+
+    function begin(e: TouchEvent) {
+      const dialog = ref.current
+      if (!dialog || wide.matches || e.touches.length !== 1) return
+      const target = e.target as Element
+      const opening = !openRef.current
+      if (opening && (target.closest('input, textarea, select, [contenteditable="true"], [data-no-swipe]') || scrollsSideways(target))) return
+      const touch = e.touches[0]
+      start = { x: touch.clientX, y: touch.clientY, from: dialog.open ? currentX() : 0, opening, locked: null }
+      samples = [{ x: touch.clientX, t: e.timeStamp }]
+      document.addEventListener('touchmove', move, { passive: false })
+      document.addEventListener('touchend', end)
+      document.addEventListener('touchcancel', end)
+    }
+
+    function move(e: TouchEvent) {
+      if (!start) return
+      const touch = e.touches[0]
+      const dx = touch.clientX - start.x
+      const dy = touch.clientY - start.y
+      if (start.locked === null) {
+        if (Math.hypot(dx, dy) < 10) return
+        const sideways = Math.abs(dx) > Math.abs(dy) * 1.2 && (start.opening ? dx > 0 : dx < 0)
+        if (!sideways) {
+          start = null
+          stop()
+          return
+        }
+        start.locked = true
+        dragged.current = true
+        window.clearTimeout(closeTimer.current)
+        const dialog = ref.current
+        if (dialog && !dialog.open) {
+          dialog.showModal()
+          dialog.focus()
+          start.from = -width() // measurable only once it's shown
+          place(start.from, false)
+        }
+      }
+      e.preventDefault() // the page doesn't scroll while the menu is being dragged
+      place(Math.min(0, Math.max(-width(), start.from + dx)), false)
+      samples.push({ x: touch.clientX, t: e.timeStamp })
+      while (samples.length > 2 && e.timeStamp - samples[0].t > 100) samples.shift()
+    }
+
+    function end(e: TouchEvent) {
+      stop()
+      const s = start
+      start = null
+      if (!s?.locked) return
+      const first = samples[0]
+      const last = samples[samples.length - 1]
+      // A finger that stopped before lifting has no fling left in it.
+      const still = e.timeStamp - last.t > 80
+      const velocity = !still && last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0
+      const progress = 1 + currentX() / width()
+      const keepOpen = velocity > FLICK ? true : velocity < -FLICK ? false : progress > 0.5
+      if (keepOpen) {
+        place(0, true)
+        if (!openRef.current) onOpen()
+      } else if (openRef.current) onClose()
+      else slideShut()
+      window.setTimeout(() => {
+        dragged.current = false
+      }, 0)
+    }
+
+    document.addEventListener('touchstart', begin, { passive: true })
+    return () => {
+      document.removeEventListener('touchstart', begin)
+      stop()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   return (
     <dialog
@@ -244,12 +402,25 @@ function MobileDrawer({ route, open, onClose }: { route: Route; open: boolean; o
       aria-label="Menu"
       tabIndex={-1}
       onClose={onClose}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
+      onCancel={(e) => {
+        // Escape slides it shut instead of snapping it away.
+        e.preventDefault()
+        onClose()
       }}
-      className="m-0 h-dvh max-h-none w-[min(320px,85vw)] max-w-none bg-surface p-0 text-ink shadow-lg outline-none backdrop:bg-black/35 open:motion-safe:animate-[drawer-in_200ms_ease-out] lg:hidden"
+      className="m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent p-0 text-ink outline-none backdrop:bg-transparent lg:hidden"
     >
-      <div className="flex h-full flex-col overflow-y-auto overscroll-contain px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div
+        ref={scrimRef}
+        aria-hidden
+        className="absolute inset-0 bg-black/35"
+        onClick={() => {
+          if (!dragged.current) onClose()
+        }}
+      />
+      <div
+        ref={panelRef}
+        className="relative flex h-full w-[min(320px,85vw)] flex-col overflow-y-auto overscroll-contain bg-surface px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg will-change-transform"
+      >
         <div className="flex items-center justify-between pl-3">
           <Wordmark />
           <button
