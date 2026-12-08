@@ -127,3 +127,19 @@
     transform: translateY(8px);
   }
 }
+
+/* Pull to refresh (components/PullToRefresh.tsx; the ring is src/assets/refresh/cico-refresh.svg).
+   --p (0-1) is how far the pull has gone; the ring fills with it, the glyph appears at the line. */
+.cico-ptr {
+  position: fixed; left: 50%; top: 0; z-index: 15; width: 40px; height: 40px; border-radius: 9999px;
+  display: grid; place-items: center; opacity: 0; pointer-events: none;
+  background: var(--cico-surface); color: var(--cico-ink); border: 1px solid var(--cico-border);
+  box-shadow: 0 2px 10px rgb(23 43 39 / 10%); transform: translate(-50%, -44px);
+}
+.cico-ptr svg { width: 30px; height: 30px; display: block; }
+.cico-ptr .rf-arc { stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p, 0) * 100); }
+.cico-ptr .rf-glyph { opacity: 0; transform: scale(0.6); transform-origin: 18px 18px; transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.cico-ptr.is-ready .rf-glyph { opacity: 1; transform: none; }
+.cico-ptr.is-spinning svg { animation: cico-ptr-spin 0.8s linear infinite; }
+@keyframes cico-ptr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cico-ptr.is-spinning svg { animation-duration: 2.4s; } }

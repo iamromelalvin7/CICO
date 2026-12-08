@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { goTo, routeHref, type Route } from '../hooks/useHashRoute'
 import { useDisplayName } from '../lib/profile'
 import { SyncStatus } from './SyncStatus'
+import { PullToRefresh } from './PullToRefresh'
 
 interface NavItem {
   route: Route
@@ -74,6 +75,7 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
       </div>
       <MobileBottomNav route={route} />
       <MobileAddButton route={route} />
+      <PullToRefresh />
       <MobileDrawer
         route={route}
         open={drawerOpen}
