@@ -1,5 +1,5 @@
 import { ArrowUp, Database, LoaderCircle, RotateCcw } from 'lucide-react'
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react'
 import { LIMITS } from '../../../shared/ai-contract'
 import { Button } from '../../components/Button'
 import { InlineNotice } from '../../components/InlineNotice'
@@ -29,6 +29,7 @@ export function ChatPage() {
   const { messages, thinking, error } = useSyncExternalStore(subscribeChat, getChatState, getChatState)
   const [draft, setDraftState] = useState(getDraft)
   const endRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const tooLong = draft.trim().length > LIMITS.chatMessageChars
   const canSend = online && !thinking && draft.trim().length > 0 && !tooLong
 
@@ -36,6 +37,14 @@ export function ChatPage() {
     saveDraft(value)
     setDraftState(value)
   }
+
+  // Grow the message box with its text (Safari has no field-sizing), up to max-h-40.
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -61,7 +70,7 @@ export function ChatPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-4.5rem-env(safe-area-inset-bottom)-3.5rem)] w-full max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:px-8 lg:pt-10">
+    <div className="mx-auto flex min-h-[calc(100dvh-4rem-1px-env(safe-area-inset-bottom)-3.5rem)] w-full max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:px-8 lg:pt-10">
       <PageHeader
         title="Ask CICO"
         description="Questions about your recorded money. Answers use only your saved transactions."
@@ -131,33 +140,35 @@ export function ChatPage() {
 
       <form
         onSubmit={handleSubmit}
-        className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] -mx-4 flex flex-col gap-2 border-t border-border bg-bg/95 px-4 pt-3 pb-4 backdrop-blur sm:-mx-6 sm:px-6 lg:bottom-0 lg:-mx-8 lg:px-8 lg:pb-6"
+        className="sticky bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] -mx-4 flex flex-col gap-2 bg-bg/95 px-4 pt-2 pb-3 backdrop-blur sm:-mx-6 sm:px-6 lg:bottom-0 lg:-mx-8 lg:px-8 lg:pb-6"
       >
         {!online && (
           <InlineNotice tone="offline">
             You're offline. Ask CICO needs an internet connection. Your question will stay here.
           </InlineNotice>
         )}
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-1 rounded-[1.375rem] border border-border bg-surface py-1 pr-1 pl-4 transition-colors duration-150 focus-within:border-primary has-[textarea[aria-invalid]]:border-error-text">
           <label htmlFor={`${uid}-question`} className="sr-only">
             Your question
           </label>
           <textarea
             id={`${uid}-question`}
+            ref={inputRef}
             rows={1}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="e.g. How much did I spend on transport last month?"
+            placeholder="Ask about your money"
             aria-invalid={tooLong || undefined}
             aria-describedby={tooLong ? `${uid}-length` : undefined}
-            className="block max-h-40 min-h-11 w-full resize-none rounded-sm border border-border bg-surface px-3 py-2.5 text-base text-ink [field-sizing:content] placeholder:text-ink-muted/70 hover:border-ink-muted/40 focus:border-primary focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary aria-invalid:border-error-text"
+            enterKeyHint="send"
+            className="block max-h-40 min-h-9 w-full resize-none overflow-y-auto overscroll-contain bg-transparent py-1.5 text-base leading-6 text-ink placeholder:text-ink-muted/70 focus:outline-none"
           />
           <button
             type="submit"
             disabled={!canSend}
             aria-label="Send question"
-            className="flex size-11 shrink-0 items-center justify-center rounded-sm bg-primary text-white transition-colors duration-150 hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-white active:scale-95 transition-colors duration-150 hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
           >
             <ArrowUp aria-hidden className="size-5" />
           </button>

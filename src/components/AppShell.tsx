@@ -59,7 +59,15 @@ export function AppShell({ route, children }: { route: Route; children: ReactNod
   return (
     <div className="min-h-dvh lg:flex">
       <SidebarNav route={route} collapsed={collapsed} onToggle={toggleCollapsed} />
-      <div className="min-w-0 flex-1 pb-[calc(8.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+      {/* Room for the tab bar, plus the floating add button on pages that show it. Ask has no
+          add button, so its message box sits right on the tab bar. */}
+      <div
+        className={`min-w-0 flex-1 lg:pb-0 ${
+          route === 'ask'
+            ? 'pb-[calc(4rem+1px+env(safe-area-inset-bottom))]'
+            : 'pb-[calc(8.5rem+env(safe-area-inset-bottom))]'
+        }`}
+      >
         <MobileTopBar onMenu={() => setDrawerOpen(true)} />
         <DesktopTopBar />
         <main>{children}</main>
