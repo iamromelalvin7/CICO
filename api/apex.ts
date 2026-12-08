@@ -13,8 +13,8 @@ const ACTIONS = new Set(['add_task'])
 export const POST = postHandler(limiter, async (body, request) => {
   if (!isRecord(body)) throw new HttpError(400, 'Expected an object.')
   await requireDevice(request)
-  const url = process.env.APEX_LINK_URL
-  const secret = process.env.LINK_SECRET
+  const url = process.env.APEX_LINK_URL?.trim()
+  const secret = process.env.LINK_SECRET?.trim()
   if (!url || !secret) throw new HttpError(503, 'Apex is not connected yet.')
 
   let forward: object
