@@ -47,3 +47,22 @@ export function routeHref(route: Route, params?: Record<string, string>): string
   const query = params ? new URLSearchParams(params).toString() : ''
   return query ? `${base}?${query}` : base
 }
+
+// Like a native app, moving between screens never builds a back stack: on iPhone a back stack
+// becomes the browser's edge-swipe "previous page" gesture. Every in-app move replaces the entry.
+export function goTo(href: string): void {
+  const target = href.startsWith('#') ? href : `#${href}`
+  if (target !== window.location.hash) window.location.replace(target)
+}
+
+export function replaceHashLinks(): void {
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const a = (e.target as Element | null)?.closest?.('a[href^="#"]')
+    if (!a) return
+    const href = a.getAttribute('href') ?? ''
+    if (href === '#' || !href.startsWith('#/')) return
+    e.preventDefault()
+    goTo(href)
+  })
+}

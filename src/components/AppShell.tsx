@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { routeHref, type Route } from '../hooks/useHashRoute'
+import { goTo, routeHref, type Route } from '../hooks/useHashRoute'
 import { useDisplayName } from '../lib/profile'
 import { SyncStatus } from './SyncStatus'
 
@@ -153,7 +153,7 @@ function DesktopTopBar() {
   function submit(e: FormEvent) {
     e.preventDefault()
     const q = query.trim()
-    window.location.hash = routeHref('transactions', q ? { q } : undefined).slice(1)
+    goTo(routeHref('transactions', q ? { q } : undefined))
     setQuery('')
   }
 
@@ -171,7 +171,7 @@ function DesktopTopBar() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search transactions…"
           autoComplete="off"
-          className="block h-10 w-full rounded-sm border border-border bg-bg pr-3 pl-9 text-sm text-ink placeholder:text-ink-muted/80 transition-colors duration-150 hover:border-ink-muted/40 focus:border-primary focus:bg-surface focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
+          className="block h-10 w-full rounded-sm border border-border bg-bg pr-3 pl-9 text-base text-ink lg:text-sm placeholder:text-ink-muted/80 transition-colors duration-150 hover:border-ink-muted/40 focus:border-primary focus:bg-surface focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
         />
       </form>
       <div className="flex items-center gap-2">

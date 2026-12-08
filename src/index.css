@@ -68,14 +68,40 @@
 }
 
 @layer base {
+  /* Installed-app feel: the page never rubber-bands or pull-to-refreshes (on iPhone the root
+     element is the scroller, so html needs it as well as body), taps don't flash grey, and
+     landscape doesn't inflate text. Inner scrollers (drawer, sheets) use overscroll-contain. */
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overscroll-behavior: none;
   }
 
   body {
     @apply bg-bg font-sans text-ink;
     min-height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  /* No 300 ms double-tap wait on controls; a long press doesn't select their labels. */
+  a,
+  button,
+  [role='button'],
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role='button'],
+  [role='tab'],
+  nav a {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
 
   :focus-visible {
